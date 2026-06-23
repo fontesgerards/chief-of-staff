@@ -69,6 +69,19 @@ def test_feedback_card_renders_notes(tmp_path):
     assert '"tab": "feedback"' in html or '"tab":"feedback"' in html
 
 
+def test_dashboard_persists_typed_input(tmp_path):
+    # Issue #16: typed drafts / committed decisions must survive a tab-switch re-render
+    # and a full reload, via a drafts store mirrored to localStorage.
+    inst = _instance(tmp_path)
+    _proposal(inst, "p1", {"to": "a@x.com", "body": "hi"})
+    html = render_mod.render(inst, "2026-06-11")
+    assert "const drafts = {}" in html                 # per-card draft store exists
+    assert "localStorage" in html                      # mirrored for reload safety
+    assert 'addEventListener("input"' in html          # keystrokes captured as typed
+    assert "function decisionFor" in html              # decided state restored on render
+    assert "function hydrate" in html and "hydrate();" in html   # rehydrated before first paint
+
+
 def test_write_emits_file(tmp_path):
     inst = _instance(tmp_path)
     out = render_mod.write(inst, "2026-06-11")
