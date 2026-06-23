@@ -179,6 +179,31 @@ const TABS = [["review","To review"],["feedback","Feedback"],["queued","Queued"]
   ["working","Working"],["done","Done"]];
 const decisions = {};
 const sessionNotes = {};          // card_id -> [note text] added this session
+const drafts = {};                // card_id -> textarea content (typed but maybe uncommitted)
+const STORE_KEY = "cos-review:" + DATE;   // localStorage namespace, per dashboard date
+
+// Mirror the full triage state to localStorage so a tab switch or full reload
+// mid-session keeps typed drafts, committed decisions, and feedback notes.
+function persist() {
+  try { localStorage.setItem(STORE_KEY,
+    JSON.stringify({ decisions, drafts, sessionNotes })); } catch (e) {}
+}
+function hydrate() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(STORE_KEY) || "null"); } catch (e) {}
+  if (!saved) return;
+  Object.assign(decisions, saved.decisions || {});
+  Object.assign(drafts, saved.drafts || {});
+  Object.assign(sessionNotes, saved.sessionNotes || {});
+}
+// Latest committed action (not a note) for a card, so its decided state survives re-render.
+function decisionFor(id) {
+  let latest = null;
+  Object.values(decisions).forEach(d => {
+    if (d.card_id === id && d.decision !== "note" && (!latest || d.ts > latest.ts)) latest = d;
+  });
+  return latest;
+}
 function effectiveTab(card) { return sessionNotes[card.card_id] ? "feedback" : card.tab; }
 let activeTab = (TABS.find(([k]) => CARDS.some(c => c.tab === k)) || TABS[0])[0];
 let talkingId = null;          // focused card id, or null
@@ -199,6 +224,7 @@ function record(target, decision, opts) {
   }
   if (window.__REVIEW_POST__) fetch(window.__REVIEW_POST__, { method:"POST",
     headers:{"Content-Type":"application/json"}, body: JSON.stringify(d) }).catch(()=>{});
+  persist();
   return d;
 }
 
@@ -238,6 +264,14 @@ function renderCard(card) {
     wrap.append(el("div", "eyebrow label", "Your answer"));
     editable = el("textarea"); editable.placeholder = "type your answer…"; wrap.append(editable);
   }
+  if (editable) {
+    // restore typed/committed text; untouched cards keep falling back to the proposal's draft,
+    // so a backend-updated draft on a later re-render isn't shadowed by a stale stored default
+    if (drafts[card.card_id] != null) editable.value = drafts[card.card_id];
+    editable.addEventListener("input", () => {
+      drafts[card.card_id] = editable.value; persist();
+    });
+  }
 
   if (Array.isArray(f.why) && f.why.length) {
     wrap.append(el("div", "eyebrow label", "Why this is in the sweep"));
@@ -271,6 +305,8 @@ function renderCard(card) {
       const b = el("button", "act " + cls, label); b.onclick = () => decide(v, wt); actions.append(b); });
     actions.append(tag);
     wrap.append(actions);
+    const prior = decisionFor(card.card_id);   // re-render keeps an already-decided card decided
+    if (prior) { wrap.classList.add("decided"); tag.textContent = "✓ " + prior.decision; }
   }
   return wrap;
 }
@@ -394,6 +430,7 @@ function sendNote() {
   // attach to every in-scope card so the feedback shows on it and it moves to Feedback
   const ids = card ? inScopeIds(card) : new Set();
   ids.forEach(id => { (sessionNotes[id] = sessionNotes[id] || []).push(text); });
+  persist();
   input.value = "";
   if (ids.size) { renderTabs(); renderBoard(); }
   flash(input, "feedback added ✓");
@@ -409,6 +446,10 @@ function exportDecisions() {
 }
 
 window.addEventListener("DOMContentLoaded", () => {
+  hydrate();   // restore drafts/decisions/notes from a prior tab switch or reload before first paint
+  // restored notes can move cards to Feedback — land on a tab that actually has cards
+  if (!cardsIn(activeTab).length)
+    activeTab = (TABS.find(([k]) => cardsIn(k).length) || [activeTab])[0];
   renderTabs(); renderBoard();
   document.getElementById("export").onclick = exportDecisions;
   document.getElementById("broader").onclick = () => moveScope(1);
