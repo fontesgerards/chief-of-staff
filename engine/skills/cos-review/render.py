@@ -194,7 +194,7 @@ function hydrate() {
   if (!saved) return;
   Object.assign(decisions, saved.decisions || {});
   Object.assign(drafts, saved.drafts || {});
-  Object.keys(saved.sessionNotes || {}).forEach(k => { sessionNotes[k] = saved.sessionNotes[k]; });
+  Object.assign(sessionNotes, saved.sessionNotes || {});
 }
 // Latest committed action (not a note) for a card, so its decided state survives re-render.
 function decisionFor(id) {
@@ -265,9 +265,9 @@ function renderCard(card) {
     editable = el("textarea"); editable.placeholder = "type your answer…"; wrap.append(editable);
   }
   if (editable) {
-    // restore typed/committed text (falling back to the proposal's draft), then track every keystroke
+    // restore typed/committed text; untouched cards keep falling back to the proposal's draft,
+    // so a backend-updated draft on a later re-render isn't shadowed by a stale stored default
     if (drafts[card.card_id] != null) editable.value = drafts[card.card_id];
-    else drafts[card.card_id] = editable.value;
     editable.addEventListener("input", () => {
       drafts[card.card_id] = editable.value; persist();
     });
